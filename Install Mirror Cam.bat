@@ -10,7 +10,7 @@ try {
   function Payload($n) {
     $a = '<<' + $n + '>>'; $b = '<</' + $n + '>>'
     $i = $s.LastIndexOf($a) + $a.Length; $j = $s.LastIndexOf($b)
-    [Convert]::FromBase64String(($s.Substring($i, $j - $i)) -replace '\s', '')
+    [Convert]::FromBase64String((($s.Substring($i, $j - $i)) -replace '\s', ''))
   }
   Write-Host ''
   Write-Host '  Installing Mirror Cam...' -ForegroundColor White
