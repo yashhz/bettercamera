@@ -216,17 +216,20 @@ const view=$('view'),frame=$('frame'),stage=$('stage'),shut=$('shut');
 const RATIOS=[{k:'full',n:'Full',s:'Camera native'},{k:'16:9',n:'16:9',s:'Widescreen, YouTube'},{k:'4:3',n:'4:3',s:'Classic'},{k:'1:1',n:'1:1',s:'Square'},{k:'4:5',n:'4:5',s:'Portrait post'},{k:'9:16',n:'9:16',s:'Reels, Shorts, Stories'}];
 const GRIDS=[{k:'off',n:'Off'},{k:'thirds',n:'Rule of thirds'},{k:'square',n:'4 x 4'},{k:'center',n:'Center mark'}];
 const TIMERS=[{k:0,n:'Off'},{k:3,n:'3 seconds'},{k:5,n:'5 seconds'},{k:10,n:'10 seconds'}];
-const FILTERS=[{k:'none',n:'Natural',f:''},{k:'vivid',n:'Vivid',f:'saturate(1.35) contrast(1.08)'},{k:'warm',n:'Warm',f:'sepia(.22) saturate(1.25) hue-rotate(-6deg)'},{k:'cool',n:'Cool',f:'saturate(.9) hue-rotate(12deg) brightness(1.03)'},{k:'fade',n:'Fade',f:'contrast(.82) brightness(1.08) saturate(.8)'},{k:'mono',n:'Mono',f:'grayscale(1) contrast(1.1)'},{k:'noir',n:'Noir',f:'grayscale(1) contrast(1.45) brightness(.95)'},{k:'film',n:'Film',f:'sepia(.15) contrast(1.12) saturate(.88) brightness(1.02)'},{k:'pop',n:'Pop',f:'saturate(1.6) contrast(1.15) brightness(1.04)'}];
+const FILTERS=[{k:'none',n:'Natural',o:[]},{k:'vivid',n:'Vivid',o:[['saturate',1.35],['contrast',1.08]]},{k:'warm',n:'Warm',o:[['sepia',.22],['saturate',1.25],['hue-rotate',-6]]},{k:'cool',n:'Cool',o:[['saturate',.9],['hue-rotate',12],['brightness',1.03]]},{k:'fade',n:'Fade',o:[['contrast',.82],['brightness',1.08],['saturate',.8]]},{k:'mono',n:'Mono',o:[['grayscale',1],['contrast',1.1]]},{k:'noir',n:'Noir',o:[['grayscale',1],['contrast',1.45],['brightness',.95]]},{k:'film',n:'Film',o:[['sepia',.15],['contrast',1.12],['saturate',.88],['brightness',1.02]]},{k:'pop',n:'Pop',o:[['saturate',1.6],['contrast',1.15],['brightness',1.04]]}];
+const css=ops=>ops.map(([n,v])=>n+'('+v+(n==='hue-rotate'?'deg':'')+')').join(' ');
+FILTERS.forEach(f=>f.f=css(f.o));
 const ZOOMS=[1,1.5,2,3];
 const CK='<svg class="ck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
-const st={mirror:true,mirRec:true,audio:true,click:true,timer:0,res:'1920x1080',fps:30,cam:'',mic:'',grid:'off',ratio:'16:9',filter:'none',exp:0,con:0,zoom:1,mode:'video',quality:'balanced',eff:false};
-try{Object.assign(st,JSON.parse(localStorage.getItem('mirrorcam3')||'{}'))}catch(e){}
+const st={mirror:true,mirRec:false,audio:true,click:true,timer:0,res:'1920x1080',fps:30,cam:'',mic:'',grid:'off',ratio:'16:9',filter:'none',exp:0,con:0,zoom:1,mode:'video',quality:'balanced',eff:false};
+st.mirRec=false;
+try{const v4=localStorage.getItem('mirrorcam4');Object.assign(st,JSON.parse(v4||localStorage.getItem('mirrorcam3')||'{}'));if(!v4)st.mirRec=false}catch(e){}
 if(!ZOOMS.includes(st.zoom))st.zoom=1;
 if(!RATIOS.some(r=>r.k===st.ratio))st.ratio='16:9';
 if(!FILTERS.some(f=>f.k===st.filter))st.filter='none';
 if(!['best','balanced','small'].includes(st.quality))st.quality='balanced';
-const persist=()=>{try{localStorage.setItem('mirrorcam3',JSON.stringify(st))}catch(e){}};
+const persist=()=>{try{localStorage.setItem('mirrorcam4',JSON.stringify(st))}catch(e){}};
 
 let stream=null,recorder=null,chunks=[],t0=0,tick=null,dir=null,count=0,devs=[],ac=null,meterSrc=null,raf=0,busy=false,clock=null,cdToken=0,counting=false,fthumb=0;
 
@@ -234,7 +237,28 @@ const toast=t=>{const e=$('toast');e.textContent=t;e.classList.add('on');clearTi
 const isRec=()=>!!recorder&&recorder.state==='recording';
 const clean=l=>(l||'').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/i,'').replace(/^(Default|Communications) - /,'')||'Unnamed device';
 const savedMirror=()=>st.mirror&&st.mirRec;
-const filterCss=()=>{let s=(FILTERS.find(x=>x.k===st.filter)||FILTERS[0]).f;if(st.exp)s+=' brightness('+(1+st.exp/100)+')';if(st.con)s+=' contrast('+(1+st.con/100)+')';return s.trim()||'none'};
+const filterOps=()=>{const o=[...(FILTERS.find(x=>x.k===st.filter)||FILTERS[0]).o];if(st.exp)o.push(['brightness',1+st.exp/100]);if(st.con)o.push(['contrast',1+st.con/100]);return o};
+const filterCss=()=>css(filterOps())||'none';
+
+/* Every filter here is a linear colour operation (Filter Effects spec matrices),
+   so any stack of them folds into ONE 3x3 matrix plus an offset: rgb' = M*rgb + O. */
+function colorMatrix(ops){
+  let M=[1,0,0,0,1,0,0,0,1],O=[0,0,0];const steps=[];
+  const mul=(A,B)=>{const C=[];for(let r=0;r<3;r++)for(let c=0;c<3;c++)C[r*3+c]=A[r*3]*B[c]+A[r*3+1]*B[3+c]+A[r*3+2]*B[6+c];return C};
+  for(const [n,v] of ops){
+    let A,b=[0,0,0];const a=1-v;
+    if(n==='saturate')A=[.213+.787*v,.715-.715*v,.072-.072*v,.213-.213*v,.715+.285*v,.072-.072*v,.213-.213*v,.715-.715*v,.072+.928*v];
+    else if(n==='grayscale')A=[.2126+.7874*a,.7152-.7152*a,.0722-.0722*a,.2126-.2126*a,.7152+.2848*a,.0722-.0722*a,.2126-.2126*a,.7152-.7152*a,.0722+.9278*a];
+    else if(n==='sepia')A=[.393+.607*a,.769-.769*a,.189-.189*a,.349-.349*a,.686+.314*a,.168-.168*a,.272-.272*a,.534-.534*a,.131+.869*a];
+    else if(n==='hue-rotate'){const r=v*Math.PI/180,c=Math.cos(r),s=Math.sin(r);A=[.213+c*.787-s*.213,.715-c*.715-s*.715,.072-c*.072+s*.928,.213-c*.213+s*.143,.715+c*.285+s*.140,.072-c*.072-s*.283,.213-c*.213-s*.787,.715-c*.715+s*.715,.072+c*.928+s*.072]}
+    else if(n==='brightness')A=[v,0,0,0,v,0,0,0,v];
+    else if(n==='contrast'){A=[v,0,0,0,v,0,0,0,v];b=[.5-.5*v,.5-.5*v,.5-.5*v]}
+    else continue;
+    steps.push({A,b});
+    O=[0,1,2].map(r=>A[r*3]*O[0]+A[r*3+1]*O[1]+A[r*3+2]*O[2]+b[r]);M=mul(A,M);
+  }
+  return{M,O,steps};
+}
 const srcSize=()=>({w:view.videoWidth||1280,h:view.videoHeight||720});
 function ratioVal(){const s=srcSize();if(st.ratio==='full')return s.w/s.h;const [a,b]=st.ratio.split(':').map(Number);return a/b}
 function outSize(){const s=srcSize(),r=ratioVal();let w=s.w,h=s.w/r;if(h>s.h){h=s.h;w=s.h*r}return{w:Math.round(w/2)*2,h:Math.round(h/2)*2}}
@@ -262,7 +286,9 @@ function drawGrid(){
   g.innerHTML=l;g.classList.toggle('on',st.grid!=='off');
 }
 
+let fxVer=0,pipeMode='raw';
 function render(){
+  fxVer++;
   view.style.transform=`scale(${st.mirror?-st.zoom:st.zoom},${st.zoom})`;
   view.style.filter=filterCss();
   $('mirBtn').classList.toggle('on',st.mirror);
@@ -398,14 +424,55 @@ function paint(ctx,W,H,mirror){
 }
 const needsCanvas=()=>{const o=outSize(),s=srcSize();return savedMirror()||st.zoom!==1||filterCss()!=='none'||Math.abs(o.w-s.w)>2||Math.abs(o.h-s.h)>2};
 
+/* GPU path: camera frame -> texture -> one shader pass (crop, zoom, mirror, colour matrix) -> hardware encoder.
+   The CPU only issues one draw call per frame. Uses the low power GPU, which on laptops also holds the video engine. */
+function makeGL(w,h){
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  const gl=c.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,preserveDrawingBuffer:false,powerPreference:'low-power',desynchronized:true});
+  if(!gl)return null;
+  const sh=(t,src)=>{const x=gl.createShader(t);gl.shaderSource(x,src);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(x);return x};
+  const pr=gl.createProgram();
+  gl.attachShader(pr,sh(gl.VERTEX_SHADER,`#version 300 es
+uniform vec4 G;out vec2 uv;
+void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));uv=vec2(G.x*p.x+G.y,G.z*(1.0-p.y)+G.w);gl_Position=vec4(p*2.0-1.0,0.0,1.0);}`));
+  gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,`#version 300 es
+precision highp float;uniform sampler2D S;uniform mat3 M[8];uniform vec3 O[8];uniform int N;in vec2 uv;out vec4 o;
+void main(){vec3 c=texture(S,uv).rgb;for(int i=0;i<8;i++){if(i>=N)break;c=clamp(M[i]*c+O[i],0.0,1.0);}o=vec4(c,1.0);}`));
+  gl.linkProgram(pr);if(!gl.getProgramParameter(pr,gl.LINK_STATUS))return null;
+  gl.useProgram(pr);
+  const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+  for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);
+  const uG=gl.getUniformLocation(pr,'G'),uM=gl.getUniformLocation(pr,'M'),uO=gl.getUniformLocation(pr,'O'),uN=gl.getUniformLocation(pr,'N');
+  gl.bindVertexArray(gl.createVertexArray());gl.viewport(0,0,w,h);
+  let ver=-1,mir=null;
+  const uniforms=mirror=>{
+    const sw=view.videoWidth,sh2=view.videoHeight,r=w/h;let cw=sw,ch=sw/r;if(ch>sh2){ch=sh2;cw=sh2*r}cw/=st.zoom;ch/=st.zoom;
+    const sx=(sw-cw)/2,sy=(sh2-ch)/2;
+    gl.uniform4f(uG,mirror?-cw/sw:cw/sw,mirror?(sx+cw)/sw:sx/sw,ch/sh2,sy/sh2);
+    // each step keeps the browser's clip between filters, so the saved file matches the preview exactly
+    const steps=colorMatrix(filterOps()).steps.slice(0,8),m=[],o=[];
+    for(const {A,b} of steps){m.push(A[0],A[3],A[6],A[1],A[4],A[7],A[2],A[5],A[8]);o.push(...b)}
+    gl.uniform1i(uN,steps.length);if(steps.length){gl.uniformMatrix3fv(uM,false,m);gl.uniform3fv(uO,o)}
+  };
+  return{canvas:c,draw(mirror){
+    if(ver!==fxVer||mir!==mirror){uniforms(mirror);ver=fxVer;mir=mirror}
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,view);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }};
+}
+
 function recStream(){
   const vt=stream.getVideoTracks()[0];
-  if(!needsCanvas())return new MediaStream([vt,...stream.getAudioTracks()]);
-  const {w,h}=outSize(),c=document.createElement('canvas');c.width=w;c.height=h;
-  const ctx=c.getContext('2d',{alpha:false,desynchronized:true}),fps=+st.fps,gap=1000/fps;
-  const out=c.captureStream(0),track=out.getVideoTracks()[0];
+  if(!needsCanvas()){pipeMode='raw';return new MediaStream([vt,...stream.getAudioTracks()])}
+  const {w,h}=outSize(),fps=+st.fps,gap=1000/fps;
+  let gpu=null;try{gpu=makeGL(w,h)}catch(e){gpu=null}
+  let c,paintFrame;
+  if(gpu){c=gpu.canvas;paintFrame=()=>gpu.draw(savedMirror())}
+  else{c=document.createElement('canvas');c.width=w;c.height=h;const ctx=c.getContext('2d',{alpha:false,desynchronized:true});paintFrame=()=>paint(ctx,w,h,savedMirror())}
+  pipeMode=gpu?'gpu':'2d';
+  const out=c.captureStream(fps);
   let last=0;const pipe={on:true};
-  const draw=()=>{if(view.readyState<2)return;paint(ctx,w,h,savedMirror());if(track.requestFrame)track.requestFrame();last=performance.now()};
+  const draw=()=>{if(view.readyState<2)return;paintFrame();last=performance.now()};
   if(view.requestVideoFrameCallback){const vf=()=>{if(!pipe.on)return;draw();view.requestVideoFrameCallback(vf)};view.requestVideoFrameCallback(vf)}
   clock=new Worker(URL.createObjectURL(new Blob([`setInterval(()=>postMessage(0),${gap.toFixed(2)})`],{type:'text/javascript'})));
   clock.onmessage=()=>{if(performance.now()-last>gap*1.5)draw()};
@@ -550,6 +617,7 @@ view.addEventListener('loadedmetadata',render);
 view.addEventListener('resize',layout);
 navigator.mediaDevices.addEventListener('devicechange',()=>refreshDevices());
 
+window.mcDebug={rec:()=>recorder&&[recorder.state,chunks.length,chunks.reduce((a,c)=>a+c.size,0),recorder.mimeType],pipe:()=>pipeMode,makeGL,paint,outSize,set:(k,v)=>{st[k]=v;render()}};
 buildFilters();render();loadDir();start();
 }
 </script>
