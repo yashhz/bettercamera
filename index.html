@@ -13,6 +13,7 @@ body{background:var(--bg);color:var(--ink);font:14px/1.4 "Segoe UI Variable Text
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+[hidden]{display:none!important}
 .glass{background:var(--glass);backdrop-filter:blur(24px) saturate(1.6);-webkit-backdrop-filter:blur(24px) saturate(1.6);border:1px solid var(--line)}
 .ic{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;transition:background .15s;flex:none}
 .ic:hover{background:var(--glass2)}
@@ -158,6 +159,10 @@ input[type=range]{flex:1;accent-color:var(--sun);height:24px}
   <div class="seg" id="resSeg"><button data-v="1280x720">720p</button><button data-v="1920x1080">1080p</button><button data-v="3840x2160">4K</button></div>
   <h3>Frame rate</h3>
   <div class="seg" id="fpsSeg"><button data-v="24">24 fps</button><button data-v="30">30 fps</button><button data-v="60">60 fps</button></div>
+  <h3>Video quality</h3>
+  <div class="seg" id="qSeg"><button data-v="best">Best</button><button data-v="balanced">Balanced</button><button data-v="small">Small</button></div>
+  <p class="hint" id="qHint" style="padding-top:0"></p>
+  <div class="srow" id="effRow" hidden><div class="l">Smaller files<small>HEVC, about 40% smaller, same look</small></div><button class="tg" id="eff" aria-label="Smaller files"></button></div>
   <div class="srow"><div class="l">Save mirrored like preview<small>Off saves it the way others see you</small></div><button class="tg" id="mirRec" aria-label="Mirror saved file"></button></div>
   <div class="srow"><div class="l">Record sound</div><button class="tg" id="audio" aria-label="Record sound"></button></div>
   <div class="srow"><div class="l">Shutter sound</div><button class="tg" id="click" aria-label="Shutter sound"></button></div>
@@ -215,11 +220,12 @@ const FILTERS=[{k:'none',n:'Natural',f:''},{k:'vivid',n:'Vivid',f:'saturate(1.35
 const ZOOMS=[1,1.5,2,3];
 const CK='<svg class="ck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
-const st={mirror:true,mirRec:true,audio:true,click:true,timer:0,res:'1920x1080',fps:30,cam:'',mic:'',grid:'off',ratio:'16:9',filter:'none',exp:0,con:0,zoom:1,mode:'video'};
+const st={mirror:true,mirRec:true,audio:true,click:true,timer:0,res:'1920x1080',fps:30,cam:'',mic:'',grid:'off',ratio:'16:9',filter:'none',exp:0,con:0,zoom:1,mode:'video',quality:'balanced',eff:false};
 try{Object.assign(st,JSON.parse(localStorage.getItem('mirrorcam3')||'{}'))}catch(e){}
 if(!ZOOMS.includes(st.zoom))st.zoom=1;
 if(!RATIOS.some(r=>r.k===st.ratio))st.ratio='16:9';
 if(!FILTERS.some(f=>f.k===st.filter))st.filter='none';
+if(!['best','balanced','small'].includes(st.quality))st.quality='balanced';
 const persist=()=>{try{localStorage.setItem('mirrorcam3',JSON.stringify(st))}catch(e){}};
 
 let stream=null,recorder=null,chunks=[],t0=0,tick=null,dir=null,count=0,devs=[],ac=null,meterSrc=null,raf=0,busy=false,clock=null,cdToken=0,counting=false,fthumb=0;
@@ -267,6 +273,9 @@ function render(){
   $('mirRec').classList.toggle('on',st.mirRec);$('audio').classList.toggle('on',st.audio);$('click').classList.toggle('on',st.click);
   for(const b of $('resSeg').children)b.classList.toggle('on',b.dataset.v===st.res);
   for(const b of $('fpsSeg').children)b.classList.toggle('on',+b.dataset.v===+st.fps);
+  for(const b of $('qSeg').children)b.classList.toggle('on',b.dataset.v===st.quality);
+  $('eff').classList.toggle('on',st.eff);
+  $('qHint').textContent='About '+Math.max(1,Math.round((bitrate()+160000)/8*60/1048576))+' MB per minute at this setting'+(view.videoWidth?'':' (estimate)');
   for(const b of $('mode').children)b.classList.toggle('on',b.dataset.m===st.mode);
   shut.classList.toggle('photo',st.mode==='photo');shut.title=st.mode==='photo'?'Take photo (Space)':'Record (Space)';
   for(const b of $('zoom').children){const on=+b.dataset.z===st.zoom;b.classList.toggle('on',on);b.textContent=on?b.dataset.z+'x':b.dataset.z}
@@ -393,13 +402,17 @@ function recStream(){
   const vt=stream.getVideoTracks()[0];
   if(!needsCanvas())return new MediaStream([vt,...stream.getAudioTracks()]);
   const {w,h}=outSize(),c=document.createElement('canvas');c.width=w;c.height=h;
-  const ctx=c.getContext('2d',{alpha:false}),fps=+st.fps;
-  paint(ctx,w,h,savedMirror());
-  clock=new Worker(URL.createObjectURL(new Blob([`setInterval(()=>postMessage(0),${(1000/fps).toFixed(2)})`],{type:'text/javascript'})));
-  clock.onmessage=()=>{if(view.readyState>=2)paint(ctx,w,h,savedMirror())};
-  const out=c.captureStream(fps);stream.getAudioTracks().forEach(t=>out.addTrack(t));return out;
+  const ctx=c.getContext('2d',{alpha:false,desynchronized:true}),fps=+st.fps,gap=1000/fps;
+  const out=c.captureStream(0),track=out.getVideoTracks()[0];
+  let last=0;const pipe={on:true};
+  const draw=()=>{if(view.readyState<2)return;paint(ctx,w,h,savedMirror());if(track.requestFrame)track.requestFrame();last=performance.now()};
+  if(view.requestVideoFrameCallback){const vf=()=>{if(!pipe.on)return;draw();view.requestVideoFrameCallback(vf)};view.requestVideoFrameCallback(vf)}
+  clock=new Worker(URL.createObjectURL(new Blob([`setInterval(()=>postMessage(0),${gap.toFixed(2)})`],{type:'text/javascript'})));
+  clock.onmessage=()=>{if(performance.now()-last>gap*1.5)draw()};
+  clock.pipe=pipe;draw();
+  stream.getAudioTracks().forEach(t=>out.addTrack(t));return out;
 }
-function stopPipeline(){if(clock){clock.terminate();clock=null}}
+function stopPipeline(){if(clock){clock.pipe.on=false;clock.terminate();clock=null}}
 
 /* ---------- shutter ---------- */
 function beep(f=880,d=.06){if(!st.click)return;try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.setValueAtTime(.08,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
@@ -414,7 +427,16 @@ async function countdown(){
   if(my!==cdToken)return false;counting=false;return true;
 }
 function cancelCountdown(){if(!counting)return false;cdToken++;counting=false;$('count').classList.remove('go');toast('Timer cancelled');return true}
-function pickType(){return['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t))||''}
+let hevc=null;
+(async()=>{try{
+  const t='video/mp4;codecs=hvc1.1.6.L120.B0,mp4a.40.2';
+  if(!window.MediaRecorder||!MediaRecorder.isTypeSupported(t))return;
+  if(window.VideoEncoder){const r=await VideoEncoder.isConfigSupported({codec:'hvc1.1.6.L120.B0',width:1920,height:1080,bitrate:6e6,framerate:30,hardwareAcceleration:'prefer-hardware'});if(!r.supported)return}
+  hevc=t;$('effRow').hidden=false;render();
+}catch(e){}})();
+const useHevc=()=>st.eff&&!!hevc;
+function bitrate(){const {w,h}=outSize(),bpp={best:.19,balanced:.1,small:.055}[st.quality];let b=w*h*(+st.fps)*bpp;if(useHevc())b*=.6;return Math.max(8e5,Math.round(b))}
+function pickType(){if(useHevc())return hevc;return['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t))||''}
 
 async function shutter(){
   if(!stream||busy)return;
@@ -425,10 +447,9 @@ async function shutter(){
   if(!await countdown())return;
   if(st.mode==='photo'){snap();return}
   chunks=[];
-  const base=st.res.startsWith('3840')?35e6:st.res.startsWith('1920')?12e6:6e6;
   try{
     const type=pickType();
-    recorder=new MediaRecorder(recStream(),{...(type?{mimeType:type}:{}),videoBitsPerSecond:base*(st.fps>=60?1.5:1),audioBitsPerSecond:160000});
+    recorder=new MediaRecorder(recStream(),{...(type?{mimeType:type}:{}),videoBitsPerSecond:bitrate(),audioBitsPerSecond:160000});
   }catch(e){stopPipeline();recorder=null;toast('Could not start recording');return}
   recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
   recorder.onstop=()=>{
@@ -486,6 +507,8 @@ $('mirBtn').onclick=()=>{set('mirror',!st.mirror);toast(st.mirror?'Mirrored':'No
 $('mirRec').onclick=()=>set('mirRec',!st.mirRec);
 $('audio').onclick=()=>{if(isRec())return;set('audio',!st.audio);start()};
 $('click').onclick=()=>set('click',!st.click);
+$('qSeg').onclick=e=>{const v=e.target.dataset.v;if(v&&!isRec())set('quality',v)};
+$('eff').onclick=()=>{if(!isRec())set('eff',!st.eff)};
 $('exp').oninput=e=>set('exp',+e.target.value);
 $('con').oninput=e=>set('con',+e.target.value);
 $('resetLook').onclick=()=>{st.filter='none';st.exp=0;set('con',0)};
@@ -514,9 +537,16 @@ document.addEventListener('keydown',e=>{
   else if(k==='p'&&!isRec())set('mode','photo');
   else if(k==='escape'){closeAll();$('drawer').classList.remove('open');cancelCountdown()}
 });
+// battery saver: release the camera (light goes off) when the window is hidden and nothing is recording
+let sleepT=0;
+document.addEventListener('visibilitychange',()=>{
+  clearTimeout(sleepT);
+  if(document.hidden){sleepT=setTimeout(()=>{if(document.hidden&&!isRec()&&!counting&&stream){stream.getTracks().forEach(t=>t.stop());stream=null;cancelAnimationFrame(raf)}},4000)}
+  else if(!stream)start();
+});
 window.addEventListener('beforeunload',e=>{if(isRec()){e.preventDefault();e.returnValue=''}});
 window.addEventListener('resize',()=>{closeAll();layout()});
-view.addEventListener('loadedmetadata',layout);
+view.addEventListener('loadedmetadata',render);
 view.addEventListener('resize',layout);
 navigator.mediaDevices.addEventListener('devicechange',()=>refreshDevices());
 
