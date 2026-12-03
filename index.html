@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mirror Cam</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b0b0d">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2216%22 fill=%22%231c1c20%22/%3E%3Cpath d=%22M14 24h8l4-6h12l4 6h8v24H14z%22 fill=%22%23fff%22/%3E%3Ccircle cx=%2232%22 cy=%2235%22 r=%228%22 fill=%22%231c1c20%22/%3E%3Ccircle cx=%2232%22 cy=%2235%22 r=%224%22 fill=%22%23ff453a%22/%3E%3C/svg%3E">
 <style>
 :root{--bg:#0b0b0d;--glass:rgba(28,28,32,.72);--glass2:rgba(52,52,58,.9);--line:rgba(255,255,255,.08);--ink:#f4f4f5;--mute:#9a9aa3;--rec:#ff453a;--ok:#32d74b;--acc:#0a84ff;--sun:#ffd60a}
@@ -167,6 +171,7 @@ input[type=range]{flex:1;accent-color:var(--sun);height:24px}
   <div class="srow"><div class="l">Record sound</div><button class="tg" id="audio" aria-label="Record sound"></button></div>
   <div class="srow"><div class="l">Shutter sound</div><button class="tg" id="click" aria-label="Shutter sound"></button></div>
   <div class="srow"><div class="l">Save to<small id="folderNote">Downloads</small></div><button class="link" id="folderBtn">Change</button></div>
+  <div class="srow" id="instRow" hidden><div class="l">Install as an app<small>Own window, Start menu icon, works offline</small></div><button class="link" id="instBtn">Install</button></div>
   <p class="hint">Space shoots, M mirrors, G grid, R ratio, + and − zoom, Esc closes menus.</p>
 </div>
 
@@ -618,6 +623,12 @@ view.addEventListener('resize',layout);
 navigator.mediaDevices.addEventListener('devicechange',()=>refreshDevices());
 
 window.mcDebug={rec:()=>recorder&&[recorder.state,chunks.length,chunks.reduce((a,c)=>a+c.size,0),recorder.mimeType],pipe:()=>pipeMode,makeGL,paint,outSize,set:(k,v)=>{st[k]=v;render()}};
+// installable web app: offline support and an Install button when the browser offers it
+let installEvt=null;
+if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvt=e;$('instRow').hidden=false});
+window.addEventListener('appinstalled',()=>{installEvt=null;$('instRow').hidden=true;toast('Mirror Cam installed')});
+$('instBtn').onclick=async()=>{if(!installEvt)return;installEvt.prompt();await installEvt.userChoice;installEvt=null;$('instRow').hidden=true};
 buildFilters();render();loadDir();start();
 }
 </script>
