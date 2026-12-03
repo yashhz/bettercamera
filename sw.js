@@ -1,5 +1,5 @@
 // Keeps Mirror Cam working offline. Always tries the network first so updates arrive right away.
-const CACHE = 'mirrorcam-v1';
+const CACHE = 'mirrorcam-v2';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 
 self.addEventListener('install', e => {

@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2216%22 fill=%22%231c1c20%22/%3E%3Cpath d=%22M14 24h8l4-6h12l4 6h8v24H14z%22 fill=%22%23fff%22/%3E%3Ccircle cx=%2232%22 cy=%2235%22 r=%228%22 fill=%22%231c1c20%22/%3E%3Ccircle cx=%2232%22 cy=%2235%22 r=%224%22 fill=%22%23ff453a%22/%3E%3C/svg%3E">
 <style>
-:root{--bg:#0b0b0d;--glass:rgba(28,28,32,.72);--glass2:rgba(52,52,58,.9);--line:rgba(255,255,255,.08);--ink:#f4f4f5;--mute:#9a9aa3;--rec:#ff453a;--ok:#32d74b;--acc:#0a84ff;--sun:#ffd60a}
+:root{--bg:#0b0b0d;--glass:rgba(24,24,28,.88);--glass2:rgba(52,52,58,.9);--line:rgba(255,255,255,.08);--ink:#f4f4f5;--mute:#9a9aa3;--rec:#ff453a;--ok:#32d74b;--acc:#0a84ff;--sun:#ffd60a}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--ink);font:14px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;overflow:hidden;user-select:none}
@@ -18,7 +18,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 [hidden]{display:none!important}
-.glass{background:var(--glass);backdrop-filter:blur(24px) saturate(1.6);-webkit-backdrop-filter:blur(24px) saturate(1.6);border:1px solid var(--line)}
+.glass{background:var(--glass);border:1px solid var(--line);box-shadow:0 8px 30px rgba(0,0,0,.35)}
 .ic{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;transition:background .15s;flex:none}
 .ic:hover{background:var(--glass2)}
 .ic svg{width:20px;height:20px}
@@ -81,7 +81,7 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .src .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
 .src .chev{width:12px;height:12px;opacity:.6}
 .meter{width:4px;height:18px;border-radius:2px;background:rgba(255,255,255,.15);position:relative;overflow:hidden;flex:none}
-.meter b{position:absolute;left:0;right:0;bottom:0;height:0;background:var(--ok);transition:height .06s}
+.meter b{position:absolute;left:0;right:0;bottom:0;height:0;background:var(--ok);transition:height .1s linear}
 .sep{width:1px;height:28px;background:var(--line);margin:0 4px;flex:none}
 .mode{display:flex;background:rgba(255,255,255,.07);border-radius:999px;padding:3px;flex:none}
 .mode button{padding:7px 12px;border-radius:999px;font-size:13px;font-weight:600;color:var(--mute)}
@@ -409,13 +409,12 @@ async function start(){
 }
 
 function meter(){
-  cancelAnimationFrame(raf);if(meterSrc){try{meterSrc.disconnect()}catch(e){}meterSrc=null}
+  clearInterval(raf);if(meterSrc){try{meterSrc.disconnect()}catch(e){}meterSrc=null}
   const at=stream&&stream.getAudioTracks()[0],bar=$('lvl');bar.style.height='0';if(!at)return;
   try{
     ac=ac||new AudioContext();meterSrc=ac.createMediaStreamSource(new MediaStream([at]));
-    const an=ac.createAnalyser();an.fftSize=256;meterSrc.connect(an);const buf=new Uint8Array(an.fftSize);let last=0;
-    const loop=t=>{raf=requestAnimationFrame(loop);if(t-last<50)return;last=t;an.getByteTimeDomainData(buf);let p=0;for(let i=0;i<buf.length;i++){const x=Math.abs(buf[i]-128);if(x>p)p=x}bar.style.height=Math.min(100,p/128*260)+'%'};
-    raf=requestAnimationFrame(loop);
+    const an=ac.createAnalyser();an.fftSize=256;meterSrc.connect(an);const buf=new Uint8Array(an.fftSize);
+    raf=setInterval(()=>{if(document.hidden)return;an.getByteTimeDomainData(buf);let p=0;for(let i=0;i<buf.length;i++){const x=Math.abs(buf[i]-128);if(x>p)p=x}bar.style.height=Math.min(100,p/128*260)+'%'},100);
   }catch(e){}
 }
 document.addEventListener('pointerdown',()=>{if(ac&&ac.state==='suspended')ac.resume()});
@@ -613,7 +612,7 @@ document.addEventListener('keydown',e=>{
 let sleepT=0;
 document.addEventListener('visibilitychange',()=>{
   clearTimeout(sleepT);
-  if(document.hidden){sleepT=setTimeout(()=>{if(document.hidden&&!isRec()&&!counting&&stream){stream.getTracks().forEach(t=>t.stop());stream=null;cancelAnimationFrame(raf)}},4000)}
+  if(document.hidden){sleepT=setTimeout(()=>{if(document.hidden&&!isRec()&&!counting&&stream){stream.getTracks().forEach(t=>t.stop());stream=null;clearInterval(raf)}},4000)}
   else if(!stream)start();
 });
 window.addEventListener('beforeunload',e=>{if(isRec()){e.preventDefault();e.returnValue=''}});
